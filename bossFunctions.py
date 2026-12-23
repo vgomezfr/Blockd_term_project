@@ -8,7 +8,7 @@ class Boss:
         self.r = r
         self.health = 100
         self.actions = [ ('move forward', 60), ('stop', 30), ('move back', 30), ('fireball', 30),
-                         ('swipe', 60), ('jump', 90), ('run forward', 30) ] #Action, time pairs
+                         ('swipe', 60), ('jump', 90), ('run forward', 30) ] # (Action, action duration) pairs
         self.startX = x
         self.currentAction = None
         self.actionSteps = 0
@@ -25,20 +25,20 @@ class Boss:
         self.currentAction, self.actionLength = self.chooseValidAction(app, target)
     
     def chooseValidAction(self, app, target):
-        targetX, targetY = target
+        targetX, _ = target
         validActions = copy.copy(self.actions)
 
-        if self.x == app.width - self.r or self.x == 0: #Don't back up when on the wall
+        if self.x == app.width - self.r or self.x == 0: # Don't back up when on the wall
             validActions.remove(('move back', 30))
 
-        if self.lives > 3: #Boss gains more aggressive actions as his health gets lower
+        if self.lives > 3: # Boss gains more aggressive actions as his health gets lower
             validActions.remove(('run forward', 30))
         if self.lives >= 5: 
             validActions.remove(('swipe', 60))
         if self.lives > 7:
             validActions.remove(('jump', 90))
         
-        if abs(self.x - targetX) > 300: #Boss is basically aggressive; will pursue the player if far away
+        if abs(self.x - targetX) > 300: # Boss is basically aggressive; will pursue the player if far away
             if ('move back', 30) in validActions:
                 validActions.remove(('move back', 30))
             validActions.remove(('stop', 30))
@@ -48,7 +48,7 @@ class Boss:
         if len(self.fireballs) >= 2:
             validActions.remove(('fireball', 30))
         
-        if self.lives <= 3: #Boss gets more aggressive when on very low health
+        if self.lives <= 3: # Boss gets more aggressive when on very low health
             if ('move back', 30) in validActions:
                 validActions.remove(('move back', 30))
             if ('stop', 30) in validActions:
@@ -59,7 +59,7 @@ class Boss:
         index = random.randrange(len(validActions))
         return validActions[index]
 
-    def performAction(self, app, player, target):
+    def performAction(self, app, target):
         self.inAction = True
         self.actionSteps += 1
 
@@ -80,22 +80,22 @@ class Boss:
                 self.moveToTarget(target, 12)
             elif self.actionSteps <= 20:
                 self.moveAwayFromTarget(target, 12)
-            #else: do nothing - this is rest time and an opportunity for player to attack
+            # else: do nothing - this is rest time and an opportunity for player to attack
         
         elif self.currentAction == 'jump': #Phase 1: rise up, phase2: fall down
-            targetX, targetY = target
+            targetX, _ = target
             distanceToPlayer = abs(self.startX - targetX)
             if self.actionSteps <= 20:
                 self.y -= 10
                 self.moveToTarget(target, distanceToPlayer/20)
             elif self.actionSteps <= 60:
                 self.y += 5
-            #else: do nothing; rest time
+            # else: do nothing; rest time
         
         elif self.currentAction == 'fireball':
             if self.actionSteps == 10:
                 self.shootFireball(target)
-            #else: do nothing; rest time
+            # else: do nothing; rest time
 
         applyScreenBounds(app, self)
         
@@ -104,14 +104,14 @@ class Boss:
             self.inAction = False
     
     def moveToTarget(self, target, speed):
-        targetX, targetY = target
+        targetX, _ = target
         if targetX > self.x:
             self.x += speed
         elif targetX < self.x:
             self.x -= speed
     
     def moveAwayFromTarget(self, target, speed):
-        targetX, targetY = target
+        targetX, _ = target
         if targetX > self.x:
             self.x -= speed
         elif targetX < self.x:
@@ -121,21 +121,21 @@ class Boss:
         pass
 
     def shootFireball(self, target):
-        targetX, targetY = target
+        targetX, _ = target
         direction = 'left' if targetX <= self.x else 'right'
         self.createFireball(direction)
     
     def createFireball(self, direction):
         if direction == 'left':
-            self.fireballs.append((self.x - 10, self.y + self.r/2, 15, -1)) #Spawn a fireball going left
+            self.fireballs.append((self.x - 10, self.y + self.r/2, 15, -1)) # Spawn a fireball going left
         else:
-            self.fireballs.append((self.x + self.r + 10, self.y + self.r/2, 15, +1)) #Spawn a fireball going right
+            self.fireballs.append((self.x + self.r + 10, self.y + self.r/2, 15, +1)) # Spawn a fireball going right
     
     def fireballsMove(self, app):
         newFireballsList = []
         for ballX, ballY, ballR, direction in self.fireballs:
             newBallX = ballX + direction * 5
-            if 0 <= newBallX <= app.width:
+            if 0 <= newBallX <= app.width: # Drop fireballs that move offscreen
                 newFireballsList.append((newBallX, ballY, ballR, direction))
         self.fireballs = newFireballsList
     
@@ -161,20 +161,20 @@ class BossPlayer:
         self.facingLeft = False
         self.facingRight = True
 
-    def move(self):
+    def move(self, app):
         if self.movingLeft:
-            self.x -= 6
+            self.x -= (6/800)*app.width
         if self.movingRight:
-            self.x += 6
+            self.x += (6/800)*app.width
     
     def takeHit(self):
         self.lives -= 1
         self.invincible = True
-        self.invincibilityCounter = 120 #Applies an invincibility period
+        self.invincibilityCounter = 120 # Applies an invincibility period
 
 class Gravity:
-    def __init__(self):
-        self.grav = 0.7
+    def __init__(self, app):
+        self.grav = (0.7/600)*app.height
         self.dy = 0
 
     def fall(self, app):
@@ -182,15 +182,15 @@ class Gravity:
         app.bplayer.y += self.dy
         applyScreenBounds(app, app.bplayer)
 
-        if app.bplayer.y + app.bplayer.r >= 500: #Land player on platform
-            app.bplayer.y = 500 - app.bplayer.r
+        if app.bplayer.y + app.bplayer.r >= (5/6)*app.height: # Land player on platform
+            app.bplayer.y = (5/6)*app.height - app.bplayer.r
             self.dy = 0
     
-    def playerJump(self):
-        self.dy = -16
+    def playerJump(self, app):
+        self.dy = (-16/600)*app.height
 
 def drawPauseMenu(app):
-    drawRect(0, 0, app.width, app.height, fill='black', opacity=70) #Gray out the screen
+    drawRect(0, 0, app.width, app.height, fill='black', opacity=70) # Gray out the screen
 
     drawRect(app.width/2, app.height/10, app.width/4, app.height/15, align='center',
                 fill='gold', border='darkRed', opacity=50)
@@ -238,7 +238,6 @@ def bossDrawPlayer(app):
         else:
             drawImage(app.jumpImage, app.bplayer.x, app.bplayer.y, 
                 width=app.bplayer.r, height=app.bplayer.r)
-    
 
 def drawBoss(app):
     if app.boss.invincible:
@@ -253,8 +252,8 @@ def drawFireballs(app):
         drawImage(app.fireballImage, ballX, ballY, align='center', width=ballR*2, height=ballR*2)
 
 def collision(boss, player, gravity):
-    if boss.x < player.x: #Boss is on the left
-        if boss.x + boss.r >= player.x: #Boss right and player left overlap
+    if boss.x < player.x: # Boss is on the left
+        if boss.x + boss.r >= player.x: # Boss right and player left overlap
             if ((boss.y <= player.y + player.r < boss.y + boss.r) and 
                  (player.x <= boss.x + 0.9 * boss.r)):
                 return 'player hit boss'
@@ -264,8 +263,8 @@ def collision(boss, player, gravity):
         else:
             return None
     
-    elif boss.x > player.x: #Boss is on the right
-        if boss.x <= player.x + player.r: #Boss left and player right overlap
+    elif boss.x > player.x: # Boss is on the right
+        if boss.x <= player.x + player.r: # Boss left and player right overlap
             if ((boss.y <= player.y + player.r < boss.y + boss.r) and 
                 (player.x + player.r >= boss.x + 0.1 * boss.r)):
                 return 'player hit boss'
@@ -275,7 +274,7 @@ def collision(boss, player, gravity):
         else:
             return None
 
-    else: #Both are at the same x-value
+    else: # Both are at the same x-value
         if player.y <= boss.y + boss.r <= player.y + player.r:
             return 'boss hit player'
         elif boss.y <= player.y + player.r <= boss.y + boss.r:
@@ -289,19 +288,19 @@ def collidesWithFireball(app):
         ballRight = ballX + ballR
         ballTop = ballY - ballR 
         ballBottom = ballY + ballR
-        if (ballLeft <= playerRight <= ballRight or ballLeft <= app.bplayer.x <= ballRight): #Horizontally overlap
-            if ballTop <= playerBottom <= ballBottom: #Player is partially above fireball
+        if (ballLeft <= playerRight <= ballRight or ballLeft <= app.bplayer.x <= ballRight): # Horizontally overlap
+            if ballTop <= playerBottom <= ballBottom: # Player is partially above fireball
                 return ballX, ballY, ballR, direction
-            elif playerBottom <= ballBottom and ballTop <= app.bplayer.y: #Fireball hits straight-on
+            elif playerBottom <= ballBottom and ballTop <= app.bplayer.y: # Fireball hits straight-on
                 return ballX, ballY, ballR, direction
-            elif ballTop <= app.bplayer.y <= ballBottom: #Player is partially below fireball
+            elif ballTop <= app.bplayer.y <= ballBottom: # Player is partially below fireball
                 return ballX, ballY, ballR, direction
         return None    
 
 def applyScreenBounds(app, char):
-    if char.x + char.r >= app.width: #Right wall
+    if char.x + char.r >= app.width: # Right wall
         char.x = app.width - char.r
-    elif char.x <= 0: #Left wall
+    elif char.x <= 0: # Left wall
         char.x = 0
 
 def onPlatform(app, char):

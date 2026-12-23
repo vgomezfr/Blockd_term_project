@@ -10,8 +10,12 @@ class Player:
 
     def fall(self, app):
         playerBottom = self.top + 2*app.cellHeight if self.poweredUp else self.top + app.cellHeight
-        if playerBottom >= app.height: #End the game if player is off map
+        if playerBottom >= app.height: # End the game if player is off map
+            app.jumpSound.pause()
+            app.bgMusic.pause()
+            app.lossSound.play(restart=True)
             app.gameOver = True
+    
         if not onGround(app):
             if blockAbove(app) != None:
                 if blockAbove(app) == 'Power':
@@ -23,7 +27,9 @@ class Player:
             else:
                 self.dy += 0.6 * (app.height / 400) #Gravity value changes to fit screen size
                 self.top += self.dy
-                if self.top + app.cellHeight >= app.height: #End game if fell off map
+                if playerBottom >= app.height: #End game if fell off map
+                    app.bgMusic.pause()
+                    app.lossSound.play(restart=True)
                     app.gameOver = True
                 elif onGround(app): #Don't fall through the ground
                     land(app)
@@ -32,18 +38,28 @@ class Player:
             self.top += self.dy
 
     def jump(self, app):
-        if onGround(app):
-            self.dy = -10 * (app.height / 400) - 1 #Allows player to jump over 2 stacked blocks
+        self.dy = -10 * (app.height / 400) - 1 #Allows player to jump over 2 stacked blocks
     
     def halfJump(self, app):
         self.dy = -5 * (app.height/400) - 1
     
     def gainPowerUp(self, app):
         if self.poweredUp:
-            app.score += 200
+            app.score += 400
         else:
+            app.powerUpSound.play()
             self.poweredUp = True
             self.top -= app.cellHeight
+
+class Enemy:
+    def __init__(self, row, col, direction='left', type='goomba'): 
+        self.row = row
+        self.col = col
+        self.direction = direction
+        self.type = type
+    
+    def __eq__(self, other):
+        return isinstance(other, Enemy) and self.row == other.row and self.col == other.col
 
 class Pattern:
     def __init__(self, type, length, height):
@@ -58,8 +74,8 @@ class Volcano(Pattern):
         self.origLength = length
         self.segmentStartLength = None
 
-#Drawing helper functions
-def drawScreen(app): #Adaptation of 'drawBoard' from CS Academy
+# Drawing helper functions
+def drawScreen(app): # Adaptation of 'drawBoard' from CS Academy
     for row in range(app.rows):
         for col in range(app.cols):
             if app.board[row][col] == 'Block':
@@ -71,12 +87,12 @@ def drawScreen(app): #Adaptation of 'drawBoard' from CS Academy
             else:
                 drawCell(app, row, col, 'cyan', 70)
 
-def drawCell(app, row, col, color, opc): #From CS Academy
+def drawCell(app, row, col, color, opc): # From CS Academy
     cellLeft, cellTop = getCellLeftTop(app, row, col)
     drawRect(cellLeft, cellTop, app.cellWidth, app.cellHeight,
              fill=color, opacity=opc)
 
-def getCellLeftTop(app, row, col): #From CS Academy
+def getCellLeftTop(app, row, col): # From CS Academy
     cellLeft = app.boardLeft + col * app.cellWidth
     cellTop = app.boardTop + row * app.cellHeight
     return (cellLeft, cellTop)
@@ -113,19 +129,19 @@ def drawProgressBar(app):
     completion = app.distance/1000
     if completion != 0:
         drawRect((53/900)*app.width, (13/600)*app.height, 0.99*int(completion * 0.4*app.width), (29/600)*app.height,
-                  fill='gold') #Fills in the progress bar as the player advances
+                  fill='gold') # Fills in the progress bar as the player advances
     
     drawImage(app.bowserHeadImage, (370/900)*app.width, (2/600)*app.height, width=(50/900)*app.width, height=(50/900)*app.width)
 
-### Player position determining helper functions
-def hittingBlock(app): #Returns True if there is a block stopping rightward movement
-    playerCol = app.player.left // app.cellWidth #Should always be fixed
+### Player position-determining helper functions
+def hittingBlock(app): # Returns True if there is a block stopping rightward movement
+    playerCol = app.player.left // app.cellWidth # Player's horizontal position is fixed
     topRow = int(app.player.top // app.cellHeight) 
     playerBottom = app.player.top + 2*app.cellHeight if app.player.poweredUp else app.player.top + app.cellHeight
     bottomRow = int(playerBottom//app.cellHeight)
-    #If player character is between two cells, this gives the row of the top cell
+    # If player character is between two cells, this gives the row of the top cell
     
-    #Grounded case (perfectly inside a cell)
+    # Grounded case (perfectly inside a cell)
     if app.player.top % app.cellHeight == 0:
         if app.player.poweredUp:
             return ((app.board[topRow][playerCol+1] == 'Block') or (app.board[topRow+1][playerCol+1] == 'Block') or
@@ -133,7 +149,7 @@ def hittingBlock(app): #Returns True if there is a block stopping rightward move
         else:
             return (app.board[topRow][playerCol+1] == 'Block' or app.board[topRow][playerCol] == 'Power')
     
-    #Jumping/falling case
+    # Jumping/falling case
     else:
         if (app.board[topRow][playerCol+1] == 'Block' or app.board[topRow+1][playerCol+1] == 'Block' or 
             app.board[topRow][playerCol+1] == 'Power' or app.board[topRow+1][playerCol+1] == 'Power'): #Bottom hitting a block
@@ -141,24 +157,22 @@ def hittingBlock(app): #Returns True if there is a block stopping rightward move
         elif app.player.poweredUp:
             return (app.board[bottomRow][playerCol+1] == 'Block' or app.board[bottomRow][playerCol+1] == 'Power')
 
-def blockAbove(app): #Tells if there is a block above the player
+def blockAbove(app): # Tells if there is a block above the player
     playerCol = app.player.left // app.cellWidth
     topRow = int(app.player.top // app.cellHeight)
-    if app.board[topRow][playerCol] == 'Block':
-        return 'Block'
-    elif app.board[topRow][playerCol] == 'Power':
-        return 'Power'
-    return None
+    if app.board[topRow][playerCol] == 'Block': return 'Block'
+    elif app.board[topRow][playerCol] == 'Power': return 'Power'
+    else: return None
 
 def onGround(app):
     bottomEdge = app.player.top + 2*app.cellHeight if app.player.poweredUp else app.player.top + app.cellHeight 
     bottomRow = int(bottomEdge // app.cellHeight)
     playerCol = app.player.left // app.cellWidth
-    if bottomEdge >= app.height: #Added to deal with bug involving big mario not falling offscreen correctly
+    if bottomEdge >= app.height: # Added to deal with bug involving big mario not falling offscreen correctly
         return False
     return (app.board[bottomRow][playerCol] == 'Block' or app.board[bottomRow][playerCol] == 'Power')
 
-def land(app): #Stops the player from falling through blocks
+def land(app): # Stops the player from falling through blocks
     topRow = int(app.player.top//app.cellHeight)
     app.player.top = topRow * app.cellHeight
     app.player.dy = 0
@@ -175,14 +189,7 @@ def isBlockedLeft(app, enemy):
 def isBlockedRight(app, enemy):
     return (app.board[enemy.row][enemy.col + 1] == 'Block' or app.board[enemy.row][enemy.col + 1] == 'Power')
 
-### Coin and enemy collision helper functions ###
-def checkCoinCollisions(app):
-    coinHit = coinCollides(app, app.coinPositions)
-    if coinHit != None:
-        app.coinPositions.remove(coinHit)
-        app.score += 100
-
-def coinCollides(app, positions): #Was part the same function as enemyCollides; broken up by Enemy class
+def coinCollides(app, positions): # Was part the same function as enemyCollides; broken up by Enemy class
     playerBottom = app.player.top + 2*app.cellHeight if app.player.poweredUp else app.player.top + app.cellHeight
     bottomRow = int(playerBottom//app.cellHeight)
     topRow = int(app.player.top//app.cellHeight)
@@ -192,10 +199,10 @@ def coinCollides(app, positions): #Was part the same function as enemyCollides; 
         return (bottomRow, playerCol)
     elif (topRow, playerCol) in positions:
         return (topRow, playerCol)
-    elif app.player.poweredUp: #If the player is powered up, a coin could be fully inside
-        if (topRow+1, playerCol) in positions:
-            return (topRow+1, playerCol)
-    return None
+    elif app.player.poweredUp and (topRow+1, playerCol) in positions: 
+        # If the player is powered up, a coin could be fully inside
+        return (topRow+1, playerCol)
+    else: return None
 
 ### Terrain Generation functions ####
 def loadNewPattern(app):
@@ -205,7 +212,7 @@ def loadNewPattern(app):
     else:
         app.currentPattern = Pattern(newType, newLength, app.currentPatternRow)
 
-def findValidTypeAndLength(app): #Restricts next pattern to legal choices
+def findValidTypeAndLength(app): # Restricts next pattern to legal choices
     app.currentPatternRow = findFloorRow(app)
 
     validPatterns = copy.copy(app.patterns)
@@ -230,7 +237,7 @@ def assignLength(app, type):
         if type == 'upstairs':
             maxRow = 4
             openRows = app.currentPatternRow - maxRow
-        elif type == 'downstairs':
+        else: # type == 'downstairs'
             minRow = app.rows - 1 
             openRows = minRow - app.currentPatternRow
         if openRows <= 2:
@@ -245,7 +252,7 @@ def assignLength(app, type):
         length = 5
     return length
 
-def findFloorRow(app): #Finds the level of the most recent, highest block (passes holes)
+def findFloorRow(app): # Finds the level of the most recent, highest block (passes holes)
     for col in range(app.cols-1, -1, -1):
         for row in range(len(app.board)):
             if app.board[row][col] == 'Block':
@@ -258,7 +265,7 @@ def addFloorCol(app):
         else:
             app.board[row].append(None)
 
-def addAscStairCol(app): #Write similarly to addDescStairCol
+def addAscStairCol(app): # Write similarly to addDescStairCol
     stairHeight = app.currentPattern.startHeight - (app.currentPattern.startLength - app.currentPattern.length)
     for row in range(app.rows):
         if row >= stairHeight:
@@ -266,7 +273,8 @@ def addAscStairCol(app): #Write similarly to addDescStairCol
 
         else:
             app.board[row].append(None)
-    app.currentPatternRow = stairHeight #Updates while building to make power blocks spawn at correct height
+    # Updates while building to make power blocks spawn at correct height
+    app.currentPatternRow = stairHeight 
 
 def addDescStairCol(app):
     stairHeight = app.currentPattern.startHeight + (app.currentPattern.startLength - app.currentPattern.length)
@@ -275,14 +283,15 @@ def addDescStairCol(app):
             app.board[row].append('Block')
         else:
             app.board[row].append(None)
-    app.currentPatternRow = stairHeight #Updates while building to make power blocks spawn at correct height
+    # Updates while building to make power blocks spawn at correct height
+    app.currentPatternRow = stairHeight 
 
 def addVolcanoCol(app):
     if (app.currentPattern.origLength == app.currentPattern.startLength and
-    (app.currentPattern.startLength - app.currentPattern.length) <= 1):
+        (app.currentPattern.startLength - app.currentPattern.length) <= 1):
         addAscStairCol(app)
-    elif (app.currentPattern.origLength == app.currentPattern.startLength and
-    (app.currentPattern.startLength - app.currentPattern.length) == 2):
+    elif (app.currentPattern.origLength == app.currentPattern.startLength and 
+          (app.currentPattern.startLength - app.currentPattern.length) == 2):
         addHoleCol(app)
     else:
         if (app.currentPattern.startLength - app.currentPattern.length) == 3:

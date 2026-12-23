@@ -5,265 +5,7 @@ from PIL import Image
 import os, pathlib
 import random, copy
 
-class Player:
-    def __init__(self, left, top):
-        self.left = left
-        self.top = top
-        self.dy = 0
-        self.poweredUp = False
-
-    def fall(self, app):
-        playerBottom = self.top + 2*app.cellHeight if self.poweredUp else self.top + app.cellHeight
-        if playerBottom >= app.height: #End the game if player is off map
-            app.jumpSound.pause()
-            app.bgMusic.pause()
-            app.lossSound.play(restart=True)
-            app.gameOver = True
-    
-        if not onGround(app):
-            if blockAbove(app) != None:
-                if blockAbove(app) == 'Power':
-                    removePowerBlock(app)
-                    self.gainPowerUp(app)
-                self.dy = 0
-                bottomRow = int((playerBottom) // app.cellHeight)
-                self.top = bottomRow * app.cellHeight
-            else:
-                self.dy += 0.6 * (app.height / 400) #Gravity value changes to fit screen size
-                self.top += self.dy
-                if playerBottom >= app.height: #End game if fell off map
-                    app.bgMusic.pause()
-                    app.lossSound.play(restart=True)
-                    app.gameOver = True
-                elif onGround(app): #Don't fall through the ground
-                    land(app)
-        elif onGround(app) and self.dy < 0: #Jumping off of the ground
-            self.dy += 0.6 * (app.height / 400) #Gravity value
-            self.top += self.dy
-
-    def jump(self, app):
-        self.dy = -10 * (app.height / 400) - 1 #Allows player to jump over 2 stacked blocks
-    
-    def halfJump(self, app):
-        self.dy = -5 * (app.height/400) - 1
-    
-    def gainPowerUp(self, app):
-        if self.poweredUp:
-            app.score += 400
-        else:
-            app.powerUpSound.play()
-            self.poweredUp = True
-            self.top -= app.cellHeight
-
-class Enemy:
-    def __init__(self, row, col, direction='left', type='goomba'): 
-        # Direction is set by left by default but changes in the moveEnemies function
-        self.row = row
-        self.col = col
-        self.direction = direction
-        self.type = type
-    
-    def __eq__(self, other):
-        return isinstance(other, Enemy) and self.row == other.row and self.col == other.col
-
-class Boss:
-    def __init__(self, x, y, r):
-        self.x = x
-        self.y = y
-        self.r = r
-        self.health = 100
-        self.actions = [ ('move forward', 60), ('stop', 30), ('move back', 30), ('fireball', 30),
-                         ('swipe', 60), ('jump', 90), ('run forward', 30) ] #Action, time pairs
-        self.startX = x
-        self.currentAction = None
-        self.actionSteps = 0
-        self.actionLength = None
-        self.inAction = False
-        self.lives = 10
-        self.invincible = False
-        self.invincibilityCounter = 0
-        self.facingLeft = True
-        self.facingRight = False
-        self.fireballs = []
-    
-    def chooseAction(self, app, target):
-        self.currentAction, self.actionLength = self.chooseValidAction(app, target)
-    
-    def chooseValidAction(self, app, target):
-        targetX, targetY = target
-        validActions = copy.copy(self.actions)
-
-        if self.x == app.width - self.r or self.x == 0: #Don't back up when on the wall
-            validActions.remove(('move back', 30))
-
-        if self.lives > 3: #Boss gains more aggressive actions as his health gets lower
-            validActions.remove(('run forward', 30))
-        if self.lives >= 5: 
-            validActions.remove(('swipe', 60))
-        if self.lives > 7:
-            validActions.remove(('jump', 90))
-        
-        if abs(self.x - targetX) > 300: #Boss is basically aggressive; will pursue the player if far away
-            if ('move back', 30) in validActions:
-                validActions.remove(('move back', 30))
-            validActions.remove(('stop', 30))
-            if ('swipe', 60) in validActions:
-                validActions.remove(('swipe', 60))
-        
-        if len(self.fireballs) >= 2:
-            validActions.remove(('fireball', 30))
-        
-        if self.lives <= 3: #Boss gets more aggressive when on very low health
-            if ('move back', 30) in validActions:
-                validActions.remove(('move back', 30))
-            if ('stop', 30) in validActions:
-                validActions.remove(('stop', 30))
-            validActions.remove(('move forward', 60))
-            
-
-        index = random.randrange(len(validActions))
-        return validActions[index]
-
-    def performAction(self, app, target):
-        self.inAction = True
-        self.actionSteps += 1
-
-        if self.currentAction == 'move forward':
-            self.moveToTarget(target, 3)
-        
-        elif self.currentAction == 'run forward':
-            self.moveToTarget(target, 5)
-
-        elif self.currentAction == 'move back':
-            self.moveAwayFromTarget(target, 3)
-
-        elif self.currentAction == 'stop':
-            self.stop()
-        
-        elif self.currentAction == 'swipe':
-            if self.actionSteps <= 10:
-                self.moveToTarget(target, 12)
-            elif self.actionSteps <= 20:
-                self.moveAwayFromTarget(target, 12)
-            else:
-                # This is rest time and an opportunity for player to attack
-                pass
-        
-        elif self.currentAction == 'jump': #Phase 1: rise up, phase2: fall down
-            targetX, targetY = target
-            distanceToPlayer = abs(self.startX - targetX)
-            if self.actionSteps <= 20:
-                self.y -= 10
-                self.moveToTarget(target, distanceToPlayer/20)
-            elif self.actionSteps <= 60:
-                self.y += 5
-            else:
-                # Rest time
-                pass
-            
-        
-        elif self.currentAction == 'fireball':
-            if self.actionSteps == 10:
-                self.shootFireball(target)
-            else:
-                # Rest time
-                pass
-
-        applyScreenBounds(app, self)
-        
-        # If the boss has reached the end of an action, reset the time and 
-        # prepare to choose a new action
-        if self.actionSteps == self.actionLength:
-            self.actionSteps = 0
-            self.inAction = False
-    
-    def moveToTarget(self, target, speed):
-        targetX, _ = target
-        if targetX > self.x:
-            self.x += speed
-        elif targetX < self.x:
-            self.x -= speed
-    
-    def moveAwayFromTarget(self, target, speed):
-        targetX, _ = target
-        if targetX > self.x:
-            self.x -= speed
-        elif targetX < self.x:
-            self.x += speed
-    
-    def stop(self):
-        pass
-
-    def shootFireball(self, target):
-        targetX, _ = target
-        direction = 'left' if targetX <= self.x else 'right'
-        self.createFireball(direction)
-    
-    def createFireball(self, direction):
-        if direction == 'left':
-            self.fireballs.append((self.x - 10, self.y + self.r/2, 15, -1)) #Spawn a fireball going left
-        else:
-            self.fireballs.append((self.x + self.r + 10, self.y + self.r/2, 15, +1)) #Spawn a fireball going right
-    
-    def fireballsMove(self, app):
-        newFireballsList = []
-        for ballX, ballY, ballR, direction in self.fireballs:
-            newBallX = ballX + direction * 5
-            if 0 <= newBallX <= app.width:
-                newFireballsList.append((newBallX, ballY, ballR, direction))
-        self.fireballs = newFireballsList
-    
-    def takeHit(self, player):
-        self.lives -= 1
-        if self.x >= player.x:
-            self.x += 200
-        else:
-            self.x -= 200
-        self.invincible = True
-        self.invincibilityCounter = 60
-
-class BossPlayer:
-    def __init__(self, x, y, r):
-        self.x = x
-        self.y = y
-        self.r = r
-        self.lives = 5
-        self.movingLeft = False
-        self.movingRight = False
-        self.invincible = False
-        self.invincibilityCounter = 0
-        self.facingLeft = False
-        self.facingRight = True
-
-    def move(self, app):
-        if self.movingLeft:
-            self.x -= (6/800)*app.width
-        if self.movingRight:
-            self.x += (6/800)*app.width
-    
-    def takeHit(self):
-        self.lives -= 1
-        self.invincible = True
-        self.invincibilityCounter = 120 #Applies an invincibility period
-
-class Gravity:
-    def __init__(self, app):
-        self.grav = (0.7/600)*app.height
-        self.dy = 0
-
-    def fall(self, app):
-        self.dy += self.grav
-        app.bplayer.y += self.dy
-        applyScreenBounds(app, app.bplayer)
-
-        if app.bplayer.y + app.bplayer.r >= (5/6)*app.height: #Land player on platform
-            app.bplayer.y = (5/6)*app.height - app.bplayer.r
-            self.dy = 0
-    
-    def playerJump(self, app):
-        self.dy = (-16/600)*app.height
-
-def loadSound(relativePath): #Given at OH from Ed post #462
+def loadSound(relativePath): # Given at OH from Ed post #462
     absolutePath = os.path.abspath(relativePath)
     url = pathlib.Path(absolutePath).as_uri()
     return Sound(url)
@@ -306,12 +48,12 @@ def onAppStart(app):
     app.highScore = 0
     app.displayHelp = False
 
-    #Initializes all images and sounds used, with source urls in comments to the right
-    #Images loaded using the PIL Image demos from Ed
+    # Initializes all images and sounds used, with source urls in comments to the right
+    # Images loaded using the PIL Image demos from Ed
     initMedia(app)
 
-    app.height = 600 #Width and height should be in a 1.5 to 1 ratio for the grid to work properly
-    app.width = int(1.5 * app.height) #But can be scaled at will otherwise
+    app.height = 600 # Width and height should be in a 1.5 to 1 ratio for the grid to work properly
+    app.width = int(1.5 * app.height) # But can be scaled at will otherwise
     app.stepsPerSecond = 32
     app.boardWidth, app.boardHeight = app.width, app.height
     app.rows = 10
@@ -320,7 +62,7 @@ def onAppStart(app):
     app.boardLeft, app.boardTop = 0, 0
     terrainReset(app)
 
-    app.bWidth = 800 #Storing the width and the height for the boss screen
+    app.bWidth = 800 # Storing the width and the height for the boss screen
     app.bHeight = 600
     
     bossReset(app)
@@ -328,7 +70,7 @@ def onAppStart(app):
 #################################### START SCREEN ##########################################################
 def start_onScreenActivate(app):
     app.height = 600
-    app.width = int(1.75 * app.height) #Base 900
+    app.width = int(1.75 * app.height) # Base 900
     app.bgMusic.play(loop=True, restart=True)
     app.displayHelp = False
 
@@ -355,7 +97,7 @@ def drawHelpWindow(app):
     drawRect(windowLeft, windowTop, windowWidth, windowHeight, fill='tan', border='brown', borderWidth=5)
     drawLabel('Press p at any time to pause', cx, windowTop + 0.1*windowHeight, fill='brown', size=20)
     drawLabel('Press and hold right arrow to move', cx, windowTop + 0.2*windowHeight, 
-              fill='brown', size=20) #Centered on help board
+              fill='brown', size=20) # Centered on help board
     drawLabel('Press up arrow to jump', cx, windowTop + 0.3*windowHeight, fill='brown', size=20)
     drawLabel('Jump on enemies to hit them', cx, windowTop + 0.4*windowHeight, fill='brown', size=20)
     drawLine(windowLeft, windowTop + 0.5*windowHeight, windowLeft + windowWidth, windowTop + 0.5*windowHeight,
@@ -368,7 +110,6 @@ def drawHelpWindow(app):
     drawLabel('All images were imported with transparent backgrounds', cx, windowTop + 0.85*windowHeight, fill='brown')
     drawLabel('White backgrounds are not a game mechanic and are no cause for alarm', 
               cx, windowTop + 0.9*windowHeight, fill='brown')
-    
 
 def start_onKeyPress(app, key):
     if key == 's':
@@ -381,11 +122,10 @@ def start_onKeyPress(app, key):
     elif key == 'h':
         app.displayHelp = not(app.displayHelp)
 
-
 ##################################### TERRAIN PART ###############################################
 def terrain_onScreenActivate(app):
-    app.height = 600 #Width and height should be in a 1.5 to 1 ratio for the grid to work properly
-    app.width = int(1.5 * app.height) #But can be scaled at will otherwise; base is width=900, height=600
+    app.height = 600 # Width and height should be in a 1.5 to 1 ratio for the grid to work properly
+    app.width = int(1.5 * app.height) # But can be scaled at will otherwise; base is width=900, height=600
     app.stepsPerSecond = 32
     app.boardWidth, app.boardHeight = app.width, app.height
     app.rows, app.cols = 10, 15
@@ -396,9 +136,9 @@ def terrain_onScreenActivate(app):
     terrainReset(app)
     
 def terrainReset(app):
-    app.board = [ [ None for col in range(app.cols)] for row in range(app.rows) ] #Clear the screen/board
-    app.enemyList = [ Enemy(7, 10) ]
-    app.coinPositions = { (5, 6) }
+    app.board = [[None for col in range(app.cols)] for row in range(app.rows)] # Clear the screen/board
+    app.enemyList = [Enemy(7, 10)]
+    app.coinPositions = {(5, 6)}
     app.paused = False
     app.player = Player(app.cellWidth, app.height - (3 * app.cellHeight))
     app.movingRight = False
@@ -416,7 +156,8 @@ def terrainReset(app):
     app.board[-2] = ['Block' for _ in range(app.cols)]
 
 def terrain_redrawAll(app):
-    drawScreen(app) #Adaptation of 'drawBoard' from CS Academy, uses 'drawCell' and 'getCellLeftTop' from CS Academy
+    # Adaptation of 'drawBoard' from CS Academy, uses 'drawCell' and 'getCellLeftTop' from CS Academy
+    drawScreen(app) 
     drawPlayer(app)
     drawEnemies(app)
     drawCoins(app)
@@ -457,10 +198,10 @@ def terrain_onStep(app):
         checkCoinCollisions(app)
         if app.movingRight and not hittingBlock(app):
             app.scrollCounter += 1
-            if app.scrollCounter == 5: #Allow for held-down scrolling motion
+            if app.scrollCounter == 5: # Allow for held-down scrolling motion
                 scroll(app)
                 app.scrollCounter = 0
-        app.player.fall(app) #Ends the game if the player falls off the map
+        app.player.fall(app) # Ends the game if the player falls off the map
     if app.distance >= 1000:
         app.highScore = max(app.highScore, app.score)
         setActiveScreen('transition')
@@ -494,7 +235,7 @@ def moveEnemy(app, enemy, newPos):
         else:
             newPos.append(Enemy(enemy.row, enemy.col, direction='left', type = enemy.type))
 
-### Enemy position determining helper functions ###
+### Enemy position-determining helper functions ###
 def canMoveLeft(app, enemy):
     unblocked = enemy.col > 0 and not enemyToLeft(app, enemy) and not isBlockedLeft(app, enemy)
     if enemy.type == 'koopa':
@@ -545,10 +286,9 @@ def enemyCollides(app):
         return (bottomRow, playerCol)
     elif Enemy(topRow, playerCol) in app.enemyList:
         return (topRow, playerCol)
-    elif app.player.poweredUp:
-        if Enemy(topRow+1, playerCol) in app.enemyList:
-            return (topRow+1, playerCol)
-    return None
+    elif app.player.poweredUp and Enemy(topRow+1, playerCol) in app.enemyList:
+        return (topRow+1, playerCol)
+    else: return None
 
 def checkCoinCollisions(app):
     coinHit = coinCollides(app, app.coinPositions)
@@ -556,21 +296,6 @@ def checkCoinCollisions(app):
         app.coinPositions.remove(coinHit)
         app.score += 100
         app.coinSound.play(restart=True)
-
-def coinCollides(app, positions): #Was part the same function as enemyCollides; broken up by Enemy class
-    playerBottom = app.player.top + 2*app.cellHeight if app.player.poweredUp else app.player.top + app.cellHeight
-    bottomRow = int(playerBottom//app.cellHeight)
-    topRow = int(app.player.top//app.cellHeight)
-    playerCol = app.player.left//app.cellWidth
-
-    if (bottomRow, playerCol) in positions:
-        return (bottomRow, playerCol)
-    elif (topRow, playerCol) in positions:
-        return (topRow, playerCol)
-    elif app.player.poweredUp: #If the player is powered up, a coin could be fully inside
-        if (topRow+1, playerCol) in positions:
-            return (topRow+1, playerCol)
-    return None
 
 def terrain_onKeyPress(app, key):
     if app.gameOver:
@@ -596,8 +321,8 @@ def terrain_onKeyPress(app, key):
             elif key == 'right':
                 app.movingRight = True
                 app.scrollCounter = 0
-                if not hittingBlock(app): #Scrolls anytime the player presses the right key;
-                    scroll(app)           #This allows for slightly longer jumps when rapidly pressing right
+                if not hittingBlock(app): # Scrolls anytime the player presses the right key;
+                    scroll(app)           # This allows for slightly longer jumps when rapidly pressing right
                     app.player.fall(app)
             elif key == 'up':
                 if onGround(app):
@@ -609,23 +334,25 @@ def terrain_onKeyRelease(app, key):
         if key == 'right':
             app.movingRight = False
 
-#Terrain scrolling helper functions
+# Terrain scrolling helper functions
 def scroll(app):
     if app.currentPattern.length == 0:
         loadNewPattern(app)
     addNextCol(app)
-    removeFirstCol(app) #Move the map left
+    removeFirstCol(app) # Move the map left
     
     app.coinPositions = scrollCoins(app)
     app.enemyList = scrollEnemies(app)
 
     app.distance += 5
 
-def scrollCoins(app): #Same deal as the collides function;
-    posList = sorted(app.coinPositions) #built to handle both enemies and coins,
-    newPos = []                 #now won't work for enemies
+# Same deal as the collides() function; built to handle both enemies and coins,
+# but now will no longer work for enemies
+def scrollCoins(app):
+    posList = sorted(app.coinPositions)
+    newPos = []
     for row, col in posList:
-        if col > 0: #Remove objects that scrolled offscreen
+        if col > 0: # Remove objects that scrolled offscreen
             newPos.append((row, col-1))
     app.drawables = app.powerBlocks + len(newPos)
     return set(newPos)
@@ -638,15 +365,18 @@ def scrollEnemies(app):
     app.drawables = len(app.coinPositions) + app.powerBlocks + len(newPos)
     return newPos
 
-def addNextCol(app): #Adds the next column of the current pattern plus an enemy or coin if applicable
-    if len(app.enemyList) < 2: #Random chance to spawn a flying koopa
+def addNextCol(app):
+    """
+    Adds the next column of the current pattern plus an enemy or coin if applicable
+    """
+    if len(app.enemyList) < 2: # Random chance to spawn a flying koopa
         chanceValue = random.random()
         if chanceValue > .8:
             app.enemyList.append(Enemy(app.currentPatternRow - 3, 15, type='koopa'))
     if app.currentPattern.type == 'floor':
         addFloorCol(app)
         if app.currentPattern.length == app.currentPattern.startLength//2 and len(app.enemyList) < 2:
-            app.enemyList.append(Enemy(app.currentPatternRow - 1, 15)) #Add goombas to flat terrain
+            app.enemyList.append(Enemy(app.currentPatternRow - 1, 15)) # Add goombas to flat terrain
             app.drawables += 1
     elif app.currentPattern.type == 'upstairs':
         addAscStairCol(app)
@@ -662,7 +392,7 @@ def addNextCol(app): #Adds the next column of the current pattern plus an enemy 
         chanceValue = random.random()
         if app.powerBlocks == 0:
             if not isinstance(app.currentPattern, Volcano) and app.currentPattern.type != 'hole':
-                if chanceValue > 0.9: #Spawn power blocks randomly
+                if chanceValue > 0.9: # Spawn power blocks randomly
                     if app.player.poweredUp:
                         app.board[app.currentPatternRow - 5][15] = 'Power'
                     else:
@@ -711,9 +441,9 @@ def transition_onMousePress(app, mouseX, mouseY):
 ########################## BOSS FIGHT #########################################################
 def boss_onScreenActivate(app):
     app.bWidth = 800
-    app.bHeight = int(0.75*app.bWidth) #600 base
+    app.bHeight = int(0.75*app.bWidth) # 600 base
     app.width = 800
-    app.height = int(0.75*app.width) #600 base
+    app.height = int(0.75*app.width) # 600 base
     app.stepsPerSecond = 30
     app.bgMusic.pause()
     app.peachesBgMusic.play(loop=True)
@@ -871,7 +601,6 @@ def boss_onStep(app):
                 app.peachesBgMusic.play(restart=True) #Guarantees a stop on the pause() call
                 app.peachesBgMusic.pause()
                 app.lossSound.play(restart=True)
-                
 
 def main():
     runAppWithScreens(initialScreen='start')
